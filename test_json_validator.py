@@ -1,7 +1,15 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from json_validator import ValidationError, validate_json
+from json_validator import (
+    FileValidationResult,
+    FileValidationStatus,
+    ValidationError,
+    validate_json,
+    validate_json_file,
+)
 
 
 class JsonValidatorTests(unittest.TestCase):
@@ -85,3 +93,94 @@ class JsonValidatorTests(unittest.TestCase):
                 validate_json("[0]"),
                 ValidationError("JSON nesting exceeds the parser limit"),
             )
+
+
+class JsonFileValidatorTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.path = Path(directory.name) / "document.json"
+
+    def test_utf8_file_with_path_or_string(self):
+        self.path.write_bytes('{"ciudad": "Bogotá", "emoji": "🌎"}'.encode("utf-8"))
+        for path in (self.path, str(self.path)):
+            with self.subTest(path_type=type(path)):
+                result = validate_json_file(path)
+                self.assertEqual(
+                    result, FileValidationResult(FileValidationStatus.VALID)
+                )
+                self.assertTrue(result.is_valid)
+
+    def test_missing_file(self):
+        result = validate_json_file(self.path)
+        self.assertEqual(result.status, FileValidationStatus.READ_ERROR)
+        self.assertFalse(result.is_valid)
+        self.assertTrue(result.error.message)
+        self.assertEqual(result.error, ValidationError(result.error.message))
+        self.assertIsNone(result.byte_position)
+
+    def test_directory(self):
+        self.assertEqual(
+            validate_json_file(self.path.parent).status, FileValidationStatus.READ_ERROR
+        )
+
+    def test_path_with_nul_byte(self):
+        result = validate_json_file(str(self.path) + "\x00")
+        self.assertEqual(result.status, FileValidationStatus.READ_ERROR)
+
+    def test_permission_denied(self):
+        with patch(
+            "json_validator.Path.read_bytes", side_effect=PermissionError("denied")
+        ):
+            result = validate_json_file(self.path)
+        self.assertEqual(
+            result,
+            FileValidationResult(
+                FileValidationStatus.READ_ERROR, ValidationError("denied")
+            ),
+        )
+
+    def test_invalid_utf8_reports_byte_offset(self):
+        prefix = '"é'.encode("utf-8")
+        self.path.write_bytes(prefix + b'\xff"')
+        result = validate_json_file(self.path)
+        self.assertEqual(
+            result,
+            FileValidationResult(
+                FileValidationStatus.ENCODING_ERROR,
+                ValidationError("invalid start byte"),
+                byte_position=len(prefix),
+            ),
+        )
+        self.assertFalse(result.is_valid)
+
+    def test_syntax_reports_character_coordinates(self):
+        text = '[\r\n  "é" true]'
+        self.path.write_bytes(text.encode("utf-8"))
+        result = validate_json_file(self.path)
+        self.assertEqual(
+            result,
+            FileValidationResult(
+                FileValidationStatus.FORMAT_ERROR,
+                ValidationError("Expecting ',' delimiter", 2, 7, 9),
+            ),
+        )
+        self.assertFalse(result.is_valid)
+
+    def test_utf8_bom_is_a_format_error(self):
+        text = "\ufeffnull"
+        self.path.write_bytes(text.encode("utf-8"))
+        self.assertEqual(
+            validate_json_file(self.path),
+            FileValidationResult(FileValidationStatus.FORMAT_ERROR, validate_json(text)),
+        )
+
+    def test_nonfinite_constant_is_a_format_error(self):
+        self.path.write_bytes(b"[NaN]")
+        self.assertEqual(
+            validate_json_file(self.path),
+            FileValidationResult(
+                FileValidationStatus.FORMAT_ERROR,
+                ValidationError("NaN is not a valid JSON constant", 1, 2, 1),
+            ),
+        )

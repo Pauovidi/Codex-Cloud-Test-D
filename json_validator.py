@@ -1,8 +1,11 @@
-"""Validate JSON text with the Python standard library."""
+"""Validate JSON text and UTF-8 files with the Python standard library."""
 
 import json
 import re
 from dataclasses import dataclass
+from enum import Enum
+from os import PathLike
+from pathlib import Path
 from typing import NoReturn
 
 
@@ -14,6 +17,33 @@ class ValidationError:
     line: int | None = None
     column: int | None = None
     position: int | None = None
+
+
+class FileValidationStatus(str, Enum):
+    """The outcome of reading, decoding, and validating a JSON file."""
+
+    VALID = "valid"
+    READ_ERROR = "read_error"
+    ENCODING_ERROR = "encoding_error"
+    FORMAT_ERROR = "format_error"
+
+
+@dataclass(frozen=True)
+class FileValidationResult:
+    """A status and optional diagnostic from validate_json_file.
+
+    A valid file has no error. A format error uses validate_json's diagnostic.
+    Read and encoding errors have no text coordinates. For an encoding error,
+    byte_position gives the 0-based offset of the first invalid UTF-8 sequence.
+    """
+
+    status: FileValidationStatus
+    error: ValidationError | None = None
+    byte_position: int | None = None
+
+    @property
+    def is_valid(self) -> bool:
+        return self.status == FileValidationStatus.VALID
 
 
 class _InvalidConstant(ValueError):
@@ -53,3 +83,32 @@ def validate_json(text: str) -> ValidationError | None:
         return ValidationError("JSON nesting exceeds the parser limit")
 
     return None
+
+
+def validate_json_file(path: str | PathLike[str]) -> FileValidationResult:
+    """Read a path as UTF-8 and return the outcome of validate_json on its text.
+
+    The decoded text is passed through verbatim, so a UTF-8 BOM is a format
+    error and diagnostic character offsets include the original line endings.
+    """
+    try:
+        data = Path(path).read_bytes()
+    except (OSError, ValueError) as error:
+        return FileValidationResult(
+            FileValidationStatus.READ_ERROR, ValidationError(str(error))
+        )
+
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        return FileValidationResult(
+            FileValidationStatus.ENCODING_ERROR,
+            ValidationError(error.reason),
+            byte_position=error.start,
+        )
+
+    diagnostic = validate_json(text)
+    if diagnostic is not None:
+        return FileValidationResult(FileValidationStatus.FORMAT_ERROR, diagnostic)
+
+    return FileValidationResult(FileValidationStatus.VALID)
