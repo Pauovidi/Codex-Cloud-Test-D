@@ -57,9 +57,39 @@ La segunda orden imprime `None` cuando la entrada es válida. Para ejecutar la s
 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v
 ```
 
+## Validación de archivos UTF-8
+
+La extensión disponible en el commit `c2b5fb298c84399771bd8a53f2304cd7e43ebc4c` añade `validate_json_file(path: str | os.PathLike[str]) -> FileValidationResult`. Puedes pasar una ruta como cadena o como `pathlib.Path`. El archivo se lee como bytes y se decodifica con UTF-8 estricto; el texto decodificado se valida sin quitarle el BOM.
+
+`FileValidationResult` es inmutable y contiene `status`, `error` y `byte_position`, además de la propiedad `is_valid`:
+
+| Estado (`status.value`) | Significado | Diagnóstico |
+| --- | --- | --- |
+| `valid` | El archivo se pudo leer, decodificar y validar. | `error` y `byte_position` son `None`; `is_valid` es `True`. |
+| `read_error` | No se pudo leer o abrir la ruta. | `error` contiene el mensaje; no hay coordenadas de texto. |
+| `encoding_error` | Los bytes no son UTF-8 válido. | `error.message` contiene el motivo y `byte_position` es el desplazamiento base 0 del primer error de UTF-8. |
+| `format_error` | El texto es UTF-8, pero no JSON válido. | `error` contiene el diagnóstico de `validate_json`, con coordenadas de texto base 1 para línea/columna y base 0 para posición; `byte_position` es `None`. |
+
+Ejemplo:
+
+```python
+from pathlib import Path
+from json_validator import validate_json_file
+
+result = validate_json_file(Path("document.json"))
+if result.is_valid:
+    print("JSON válido")
+elif result.status.value == "encoding_error":
+    print(f"UTF-8 inválido desde el byte {result.byte_position}")
+else:
+    print(result.status.value, result.error)
+```
+
+Un BOM UTF-8 se decodifica como carácter U+FEFF y produce `format_error` (no se elimina automáticamente). Los errores de formato conservan las coordenadas del texto decodificado, incluso con finales de línea CRLF; no son desplazamientos de bytes.
+
 ## Límites observados
 
-El módulo expone una función Python que recibe texto; no se observa una interfaz de línea de comandos, lectura de archivos, esquema JSON, recuperación de múltiples errores ni formato de salida serializado. Las ubicaciones se refieren a caracteres de la cadena decodificada, no a bytes UTF-8. La suite local comprueba casos representativos, pero el contrato no promete comportamiento adicional para entradas arbitrariamente profundas.
+El módulo ofrece funciones Python para cadenas y archivos, pero no se observa una interfaz de línea de comandos, un esquema JSON ni recuperación de múltiples errores. No documentamos una CLI como existente. La suite comprueba casos representativos; la profundidad máxima del parser depende de Python y no forma parte de un límite numérico prometido.
 
 ## Pendiente para una futura extensión
 
