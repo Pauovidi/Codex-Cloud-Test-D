@@ -2,7 +2,8 @@
 
 import json
 import re
-from dataclasses import dataclass
+import sys
+from dataclasses import asdict, dataclass
 from enum import Enum
 from os import PathLike
 from pathlib import Path
@@ -112,3 +113,37 @@ def validate_json_file(path: str | PathLike[str]) -> FileValidationResult:
         return FileValidationResult(FileValidationStatus.FORMAT_ERROR, diagnostic)
 
     return FileValidationResult(FileValidationStatus.VALID)
+
+
+def _print_cli_result(
+    status: str, error: ValidationError | None, byte_position: int | None = None
+) -> None:
+    diagnostic = None
+    if error is not None:
+        diagnostic = {
+            field: value for field, value in asdict(error).items() if value is not None
+        }
+        if byte_position is not None:
+            diagnostic["byte_position"] = byte_position
+
+    print(json.dumps({"status": status, "diagnostic": diagnostic}))
+
+
+def _main(args: list[str]) -> int:
+    if len(args) != 1:
+        _print_cli_result(
+            "usage_error", ValidationError("Usage: python -m json_validator <file>")
+        )
+        return 2
+
+    result = validate_json_file(args[0])
+    _print_cli_result(result.status.value, result.error, result.byte_position)
+    if result.is_valid:
+        return 0
+    if result.status == FileValidationStatus.FORMAT_ERROR:
+        return 1
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(_main(sys.argv[1:]))

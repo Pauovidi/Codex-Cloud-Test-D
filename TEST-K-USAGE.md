@@ -87,10 +87,22 @@ else:
 
 Un BOM UTF-8 se decodifica como carácter U+FEFF y produce `format_error` (no se elimina automáticamente). Los errores de formato conservan las coordenadas del texto decodificado, incluso con finales de línea CRLF; no son desplazamientos de bytes.
 
+## Interfaz de línea de comandos
+
+Desde el directorio del repositorio, ejecuta el comando con un único argumento de ruta.
+
+```sh
+python -m json_validator documento.json
+```
+
+El comando escribe un único objeto JSON en la salida estándar, incluidos los errores de uso. Un archivo válido produce `{"status": "valid", "diagnostic": null}`. Para un error, `diagnostic` contiene `message`. Cuando hay coordenadas de texto, también incluye `line`, `column` y `position`. Un error de UTF-8 incluye `byte_position`. Se aplican las mismas bases de coordenadas que en la API de archivos.
+
+| Estado | Código de salida |
+| --- | --- |
+| `valid` | `0` |
+| `format_error` | `1` |
+| `read_error`, `encoding_error` o `usage_error` | `2` |
+
 ## Límites observados
 
-El módulo ofrece funciones Python para cadenas y archivos, pero no se observa una interfaz de línea de comandos, un esquema JSON ni recuperación de múltiples errores. No documentamos una CLI como existente. La suite comprueba casos representativos; la profundidad máxima del parser depende de Python y no forma parte de un límite numérico prometido.
-
-## Pendiente para una futura extensión
-
-Cuando se acuerde la extensión, confirmar su interfaz de entrada y salida, si debe incluirse una CLI, y qué compatibilidad de diagnósticos se desea. Esta guía cubre solamente la API comprobable actual.
+El módulo valida el formato JSON e informa el primer error. La profundidad máxima del parser depende de Python.
