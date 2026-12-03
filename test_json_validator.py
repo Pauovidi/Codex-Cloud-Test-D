@@ -167,6 +167,31 @@ class JsonFileValidatorTests(unittest.TestCase):
         )
         self.assertFalse(result.is_valid)
 
+    def test_isolated_carriage_return_preserves_text_diagnostic(self):
+        text = "[\r 1,\r]"
+        self.path.write_bytes(text.encode("utf-8"))
+
+        diagnostic = validate_json(text)
+        self.assertEqual(diagnostic, ValidationError("Expecting value", 1, 7, 6))
+        self.assertEqual(
+            validate_json_file(self.path),
+            FileValidationResult(FileValidationStatus.FORMAT_ERROR, diagnostic),
+        )
+
+    def test_incomplete_exponent_preserves_text_diagnostic(self):
+        for text in ("1e", "1e+", "1e-"):
+            with self.subTest(text=text):
+                self.path.write_bytes(text.encode("utf-8"))
+                diagnostic = validate_json(text)
+                self.assertEqual(diagnostic, ValidationError("Extra data", 1, 2, 1))
+
+                result = validate_json_file(self.path)
+                self.assertEqual(
+                    result,
+                    FileValidationResult(FileValidationStatus.FORMAT_ERROR, diagnostic),
+                )
+                self.assertFalse(result.is_valid)
+
     def test_utf8_bom_is_a_format_error(self):
         text = "\ufeffnull"
         self.path.write_bytes(text.encode("utf-8"))
